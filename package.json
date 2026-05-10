@@ -1,0 +1,47 @@
+{
+  "name": "local-kanban",
+  "displayName": "Local Kanban",
+  "description": "Local kanban board stored as markdown files. Built for collaboration with AI coding agents — point your agent at a task file, no MCP, no remote board.",
+  "version": "0.2.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onCommand:localKanban.open",
+    "onCommand:localKanban.refresh"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "localKanban.open",
+        "title": "Open Board",
+        "category": "Local Kanban"
+      },
+      {
+        "command": "localKanban.refresh",
+        "title": "Refresh",
+        "category": "Local Kanban"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package",
+    "install:local": "vsce package && code --install-extension local-kanban-%npm_package_version%.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.85.0",
+    "cheerio": "^1.0.0-rc.12",
+    "typescript": "^5.3.3",
+    "vsce": "^1.88.0"
+  },
+  "dependencies": {}
+}

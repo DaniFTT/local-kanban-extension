@@ -1,0 +1,40 @@
+import type * as vscode from 'vscode';
+
+export type AgentStatus = 'idle' | 'running' | 'waiting' | 'done';
+
+export interface AgentState {
+  id: number;
+  sessionId: string;
+  /** Task ID linked to this agent ('' if none) */
+  taskId: string;
+  terminalRef?: vscode.Terminal;
+  projectDir: string;
+  jsonlFile: string;
+  fileOffset: number;
+  lineBuffer: string;
+  activeToolIds: Set<string>;
+  activeToolStatuses: Map<string, string>;
+  activeToolNames: Map<string, string>;
+  currentTool?: string;
+  status: AgentStatus;
+  hookDelivered: boolean;
+  hadToolsInTurn: boolean;
+  lastDataAt: number;
+  name: string;
+  cwd: string;
+  startedAt: number;
+}
+
+/** Serializable snapshot sent to the webview */
+export interface KanbanAgent {
+  id: number;
+  sessionId: string;
+  taskId: string;
+  taskTitle: string;
+  status: AgentStatus;
+  currentTool?: string;
+  name: string;
+  startedAt: number;
+  lastDataAt: number;
+  hasTerminal: boolean;
+}
