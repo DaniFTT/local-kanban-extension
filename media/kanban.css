@@ -46,8 +46,34 @@ body {
   border-bottom-color: var(--vscode-button-background);
 }
 
-.context-btn {
+.write-mode-select {
   margin-left: auto;
+  background: transparent;
+  border: 1px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+  padding: 2px 6px;
+  border-radius: 3px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  margin-right: 6px;
+  height: 22px;
+}
+.write-mode-select:hover {
+  border-color: var(--vscode-focusBorder);
+  color: var(--vscode-foreground);
+}
+.write-mode-select.write-mode-worktree {
+  border-color: rgba(120, 160, 220, 0.6);
+  color: #8fb4e4;
+}
+.write-mode-select.write-mode-worktree:hover {
+  border-color: #8fb4e4;
+  color: #aac8ec;
+}
+
+.context-btn {
   background: transparent;
   border: 1px solid var(--vscode-panel-border);
   color: var(--vscode-descriptionForeground);

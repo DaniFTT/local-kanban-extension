@@ -20,6 +20,7 @@
   let agents = [];
   let contextExists = false;
   let editingTaskId = null;
+  let writeMode = 'queue-write'; // 'queue-write' | 'worktree'
 
   const saved = vscode.getState() || {};
   let currentView = saved.view || 'tasks'; // 'tasks' | 'agents'
@@ -50,11 +51,18 @@
     const agentBadge = agents.filter((a) => a.status === 'waiting').length;
     const ctxLabel = contextExists ? '✓ Context' : 'Set Context';
     const ctxClass = contextExists ? 'context-btn context-btn-set' : 'context-btn';
+    const modeTitle = writeMode === 'worktree'
+      ? 'Worktree mode: each agent gets an isolated git worktree; host opens a PR when the task is done.'
+      : 'Queue-write mode: agents share the workspace and serialize writes per file via .kanban/queue-write.js.';
     viewTabs.innerHTML = `
       <button class="view-tab ${currentView === 'tasks' ? 'active' : ''}" data-view="tasks">Tarefas</button>
       <button class="view-tab ${currentView === 'agents' ? 'active' : ''}" data-view="agents">
         Agents${agentBadge > 0 ? ` <span class="phase-badge">${agentBadge}</span>` : ''}
       </button>
+      <select id="write-mode-select" class="write-mode-select write-mode-${writeMode}" title="${modeTitle}">
+        <option value="queue-write" ${writeMode === 'queue-write' ? 'selected' : ''}>Queue-write</option>
+        <option value="worktree" ${writeMode === 'worktree' ? 'selected' : ''}>Worktree</option>
+      </select>
       <button class="${ctxClass}" id="context-btn" title="Project context file for AI agents">${ctxLabel}</button>`;
     viewTabs.querySelectorAll('.view-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -65,6 +73,9 @@
     });
     document.getElementById('context-btn').addEventListener('click', () => {
       vscode.postMessage({ type: 'getContext' });
+    });
+    document.getElementById('write-mode-select').addEventListener('change', (e) => {
+      vscode.postMessage({ type: 'setWriteMode', mode: e.target.value });
     });
   }
 
@@ -700,6 +711,7 @@
       activePhase = typeof msg.activePhase === 'string' ? msg.activePhase : '';
       agents = msg.agents || [];
       contextExists = !!msg.contextExists;
+      if (typeof msg.writeMode === 'string') writeMode = msg.writeMode;
       render();
     }
     if (msg.type === 'contextContent') {

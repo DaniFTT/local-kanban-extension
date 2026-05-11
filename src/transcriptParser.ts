@@ -9,9 +9,11 @@ import {
 } from './timerManager';
 import type { AgentState } from './agentTypes';
 
-// Detects Bash commands that Claude Code flags as "manual approval required".
-// Specifically: compound commands (&&, ;, |) that combine cd with output
-// redirection or background execution — patterns Claude Code won't auto-approve.
+// Heuristic for Bash commands very likely to need manual approval: compound
+// commands chaining a directory change with output redirection or background
+// execution.  This is intentionally narrow — the primary detection path is the
+// terminal-data listener in KanbanPanel (watches for "Do you want to proceed?"),
+// which works for any command pattern regardless of user permission settings.
 function needsManualApproval(toolName: string, input: Record<string, unknown>): boolean {
   if (toolName !== 'Bash') return false;
   const command = typeof input.command === 'string' ? input.command : '';
@@ -142,7 +144,39 @@ export function processTranscriptLine(
     agent.activeToolNames.clear();
     agent.hadToolsInTurn = false;
     if (!agent.hookDelivered) {
-      onStatus(agentId, 'done');
+      // If a rate/usage-limit was detected earlier, keep the task blocked rather than marking it done.
+      onStatus(agentId, agent.rateLimitHit ? 'waiting' : 'done');
+    }
+  } else if (isLimitError(record)) {
+    // The CLI emitted a JSONL error record indicating a rate/usage limit.
+    agent.rateLimitHit = true;
+    cancelTimer(agentId, waitingTimers);
+    cancelTimer(agentId, permissionTimers);
+    agent.activeToolIds.clear();
+    agent.activeToolStatuses.clear();
+    agent.activeToolNames.clear();
+    agent.hadToolsInTurn = false;
+    onStatus(agentId, 'waiting');
+  }
+}
+
+function isLimitError(record: Record<string, unknown>): boolean {
+  const errorType = (record.error as Record<string, unknown> | undefined)?.type;
+  if (typeof errorType === 'string' && /rate_limit|usage_limit|overloaded/i.test(errorType)) {
+    return true;
+  }
+  const message = String(
+    (record.error as Record<string, unknown> | undefined)?.message ?? record.message ?? '',
+  );
+  if (/usage limit|rate limit|overloaded|too many request/i.test(message)) {
+    return true;
+  }
+  // result records with is_error=true and a limit-related error
+  if (record.type === 'result' && record.is_error === true) {
+    const result = String(record.result ?? '');
+    if (/usage limit|rate limit|overloaded|too many request/i.test(result)) {
+      return true;
     }
   }
+  return false;
 }

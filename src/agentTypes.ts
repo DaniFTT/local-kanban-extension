@@ -19,6 +19,8 @@ export interface AgentState {
   status: AgentStatus;
   hookDelivered: boolean;
   hadToolsInTurn: boolean;
+  /** Set when a rate/usage-limit error is detected — prevents a subsequent turn_duration from marking the task done. */
+  rateLimitHit?: boolean;
   lastDataAt: number;
   name: string;
   cwd: string;

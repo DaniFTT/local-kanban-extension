@@ -79,11 +79,23 @@ export interface LaunchOptions {
    * cleanly and updating context, and need not chain itself.
    */
   cascadeMode?: boolean;
+  /**
+   * Overrides the terminal cwd (defaults to the active workspace folder).
+   * Used in worktree mode to launch the agent inside its isolated worktree.
+   */
+  cwd?: string;
+  /**
+   * 'queue-write' (default): agent uses the queue-write protocol on every project file write.
+   * 'worktree': agent works in an isolated git worktree, edits files directly without locking;
+   *             the host commits/pushes/opens the PR when the task transitions to 'done'.
+   */
+  writeMode?: 'queue-write' | 'worktree';
 }
 
 export function launchTaskAgent(deps: LaunchDeps, opts: LaunchOptions): AgentState {
   const folders = vscode.workspace.workspaceFolders;
-  const cwd = folders?.[0]?.uri.fsPath || os.homedir();
+  const cwd = opts.cwd || folders?.[0]?.uri.fsPath || os.homedir();
+  const isWorktreeMode = opts.writeMode === 'worktree';
   const idx = deps.nextTerminalIndex.current++;
   const id = deps.nextAgentId.current++;
 
@@ -117,12 +129,23 @@ export function launchTaskAgent(deps: LaunchDeps, opts: LaunchOptions): AgentSta
       }
       parts.push(`read '${opts.taskRelPath}' and implement the task described there`);
       parts.push(`set the frontmatter status to in-progress when starting and done when finishing`);
-      parts.push(
-        `for every project file you need to modify use the cooperative merge protocol: ` +
-        `(1) run the Bash tool: on PowerShell '$id = (node .kanban/merge-write.js snapshot <file>)', on bash 'id=$(node .kanban/merge-write.js snapshot <file>)' — this creates a working copy <file>.edit-$id and saves the base state; ` +
-        `(2) make all your edits to <file>.edit-$id using your file tools (NOT to <file> directly); ` +
-        `(3) run 'node .kanban/merge-write.js commit <file> $id' — this acquires a lock, 3-way merges your edits with any concurrent changes from other agents, and writes the result to <file>`
-      );
+      if (isWorktreeMode) {
+        parts.push(
+          `you are running inside an isolated git worktree — you have your own complete checkout of the repository, ` +
+          `so you can edit any project file directly with the Edit or Write tool without locking or coordination; ` +
+          `the kanban-state files (the task .md at the absolute path above, and the project context.md) live in the parent workspace, not in this worktree, so use the absolute paths exactly as given — do NOT rewrite them as relative paths; ` +
+          `when you mark the task as done the kanban host will automatically commit your worktree changes, push the branch to origin, and open a pull request — you do NOT need to run git or gh yourself`
+        );
+      } else {
+        parts.push(
+          `for every project file you need to modify use the queue-write protocol — this serializes writes per file so two agents never clobber each other: ` +
+          `(1) do all your thinking, planning, and information-gathering BEFORE locking — the lock should be held for seconds, not minutes; ` +
+          `(2) when you are ready to write, run the Bash tool: on PowerShell '$token = (node .kanban/queue-write.js lock <file>)', on bash 'token=$(node .kanban/queue-write.js lock <file>)' — this blocks until exclusive write access is granted (typically instant; can wait up to 30 min if another agent holds the lock); ` +
+          `(3) immediately use the Read tool to re-read <file> — it may have changed while you waited, so your earlier reads are stale; ` +
+          `(4) apply your edits to <file> directly with the Edit or Write tool (NO .edit-* working copies, NO merge step); ` +
+          `(5) immediately run 'node .kanban/queue-write.js unlock <file> $token' to release the lock so other agents can take their turn — do not delay this`
+        );
+      }
       if (opts.contextRelPath) {
         parts.push(`after completing add a brief entry under ## Recent Changes in '${opts.contextRelPath}'`);
       }

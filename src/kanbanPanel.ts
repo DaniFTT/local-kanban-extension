@@ -12,6 +12,9 @@ import type { AgentState, KanbanAgent } from './agentTypes';
 import type { AgentStatus } from './agentTypes';
 import { TaskStorage } from './taskStorage';
 import type { Task, TaskStatus, TaskType, TaskPriority } from './types';
+import { readSettings, writeSettings, type WriteMode } from './kanbanSettings';
+import { probeGit } from './gitProbe';
+import { ensureWorktree, commitPushAndOpenPR, getWorktreeRecord } from './worktreeManager';
 
 export class KanbanPanel {
   public static current: KanbanPanel | undefined;
@@ -36,6 +39,9 @@ export class KanbanPanel {
   // a phase transitions to done, we re-evaluate and launch any newly-unblocked
   // tasks automatically. Reset on panel dispose; not persisted.
   private cascadePhases = new Set<string>();
+  // Tasks for which we've already triggered the worktree commit/PR flow — prevents
+  // re-firing if the agent updates the task file again after marking it done.
+  private prTriggered = new Set<string>();
 
   static createOrShow(context: vscode.ExtensionContext, workspaceRoot: string) {
     const column = vscode.window.activeTextEditor?.viewColumn;
@@ -71,6 +77,20 @@ export class KanbanPanel {
       null,
       this.disposables,
     );
+
+    // Detect Claude Code terminal output to immediately mark tasks blocked on
+    // permission prompts, rate/usage-limit errors, and "session already in use".
+    // onDidWriteTerminalData was added in VS Code 1.87; guard against older hosts.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const writeEvent = (vscode.window as any).onDidWriteTerminalData;
+    if (typeof writeEvent === 'function') {
+      const terminalDataListener = writeEvent(
+        (e: { terminal: vscode.Terminal; data: string }) => {
+          this.onTerminalData(e.terminal, e.data);
+        },
+      );
+      this.disposables.push(terminalDataListener as vscode.Disposable);
+    }
 
     const refresh = () => this.refresh();
     this.taskWatcher = vscode.workspace.createFileSystemWatcher(
@@ -110,11 +130,12 @@ export class KanbanPanel {
   async refresh() {
     if (this.disposed) return;
     try {
-      const [tasks, phases, activePhase, contextExists] = await Promise.all([
+      const [tasks, phases, activePhase, contextExists, settings] = await Promise.all([
         this.storage.listTasks(),
         this.storage.listPhases(),
         this.storage.getActivePhase(),
         this.storage.getContext().then((c) => c !== null),
+        readSettings(this.workspaceRoot),
       ]);
       if (this.disposed) return;
       const agents = this.serializeAgents(tasks);
@@ -125,9 +146,44 @@ export class KanbanPanel {
         activePhase,
         agents,
         contextExists,
+        writeMode: settings.writeMode,
       });
+      void this.maybeTriggerPRsForDoneTasks(tasks, settings.writeMode);
     } catch (err) {
       if (!isCancellationError(err)) throw err;
+    }
+  }
+
+  /**
+   * In worktree mode, when a task transitions to 'done' and has a worktree
+   * record, commit the worktree, push the branch, and open a PR. Idempotent
+   * via the prTriggered set — runs at most once per task per panel session.
+   */
+  private async maybeTriggerPRsForDoneTasks(tasks: Task[], writeMode: WriteMode): Promise<void> {
+    if (writeMode !== 'worktree') return;
+    for (const task of tasks) {
+      if (task.status !== 'done') continue;
+      if (this.prTriggered.has(task.id)) continue;
+      const record = await getWorktreeRecord(this.workspaceRoot, task.id);
+      if (!record || record.prUrl) {
+        if (record?.prUrl) this.prTriggered.add(task.id);
+        continue;
+      }
+      this.prTriggered.add(task.id);
+      const title = `${task.id}: ${task.title}`;
+      const body =
+        (task.description?.trim() || `Implemented ${task.id}.`).slice(0, 4000) +
+        `\n\n---\nOpened automatically by Local Kanban (worktree mode).`;
+      void vscode.window.showInformationMessage(`Opening PR for ${task.id}...`);
+      void commitPushAndOpenPR(this.workspaceRoot, task.id, title, body).then((res) => {
+        if (res.error) {
+          this.prTriggered.delete(task.id); // allow retry on next refresh
+          void vscode.window.showErrorMessage(`PR for ${task.id} failed: ${res.error}`);
+        } else if (res.prUrl) {
+          void vscode.window.showInformationMessage(`PR opened: ${res.prUrl}`);
+          void this.refresh();
+        }
+      });
     }
   }
 
@@ -173,9 +229,15 @@ export class KanbanPanel {
     // agent is active causes "File content has changed" errors when the agent tries to edit
     // the same task file to update its own status.
     let newStatus: TaskStatus;
-    if (agentStatus === 'waiting') newStatus = 'blocked';
-    else if (agentStatus === 'done') newStatus = 'done';
-    else return;
+    if (agentStatus === 'waiting') {
+      newStatus = 'blocked';
+    } else if (agentStatus === 'done') {
+      // If a rate/usage-limit was detected, keep the task blocked so the user knows it stopped mid-work.
+      const agent = [...this.agents.values()].find((a) => a.taskId === taskId);
+      newStatus = agent?.rateLimitHit ? 'blocked' : 'done';
+    } else {
+      return;
+    }
     // patchTask re-reads inside the lock so concurrent agent writes are not lost.
     await this.storage.patchTask(taskId, { status: newStatus });
     if (newStatus === 'done') {
@@ -183,6 +245,41 @@ export class KanbanPanel {
       if (task && task.phase && this.cascadePhases.has(task.phase)) {
         await this.launchEligibleTasksInPhase(task.phase).catch(() => {});
       }
+    }
+  }
+
+  // Handles terminal output from Claude Code agent terminals.
+  // Detects permission prompts, rate/usage-limit errors, and "session already in use" errors.
+  private onTerminalData(terminal: vscode.Terminal, data: string): void {
+    if (this.disposed) return;
+    const text = data.replace(/\x1b\[[0-9;]*[mGKHFABCDEJKSTuhl]/g, '');
+    const isPermissionPrompt = text.includes('Do you want to proceed?');
+    const isAlreadyInUse = /session id .+ is already in use/i.test(text);
+    const isLimitError = /usage limit|rate limit|overloaded|too many request/i.test(text);
+    if (!isPermissionPrompt && !isAlreadyInUse && !isLimitError) return;
+    for (const [agentId, agent] of this.agents) {
+      if (agent.terminalRef !== terminal) continue;
+      if (isAlreadyInUse) {
+        // The session never started — remove the ghost entry and notify the user.
+        void vscode.window.showWarningMessage(
+          `Session for "${agent.name}" is already in use by another process. Close the existing terminal and try again.`,
+        );
+        removeAgent(
+          agentId,
+          this.agents,
+          this.pollingTimers,
+          this.waitingTimers,
+          this.permissionTimers,
+          this.jsonlPollTimers,
+        );
+        void this.refresh();
+      } else if (agent.status !== 'done') {
+        if (isLimitError) {
+          agent.rateLimitHit = true;
+        }
+        void this.agentStatusCallback()(agentId, 'waiting');
+      }
+      break;
     }
   }
 
@@ -197,6 +294,59 @@ export class KanbanPanel {
     return path
       .relative(this.workspaceRoot, this.storage.taskFilePath(taskId))
       .replace(/\\/g, '/');
+  }
+
+  /**
+   * Resolves the launch geometry for a task: which cwd to use, which write
+   * mode to apply, and how to spell the kanban-file paths (relative for
+   * queue-write mode, absolute for worktree mode since the agent's cwd is
+   * outside the parent workspace).
+   *
+   * In worktree mode, probes git/gh first. If prerequisites are missing,
+   * warns the user and falls back to queue-write for this launch.
+   */
+  private async resolveLaunch(
+    task: Task,
+    dependencyTaskIds: string[],
+  ): Promise<{
+    cwd: string | undefined;
+    writeMode: WriteMode;
+    taskPath: string;
+    contextPath: string | undefined;
+    dependencyPaths: string[];
+  }> {
+    const settings = await readSettings(this.workspaceRoot);
+    if (settings.writeMode === 'worktree') {
+      const probe = await probeGit(this.workspaceRoot);
+      if (!probe.isGitRepo || !probe.hasRemote || !probe.hasGhCli) {
+        void vscode.window.showWarningMessage(
+          `Worktree mode prerequisites missing (${probe.reason ?? 'unknown'}). Falling back to queue-write for ${task.id}.`,
+        );
+      } else {
+        try {
+          const record = await ensureWorktree(this.workspaceRoot, task.id, probe.defaultBranch || 'main');
+          const ctxExists = (await this.storage.getContext()) !== null;
+          return {
+            cwd: record.worktreePath,
+            writeMode: 'worktree',
+            taskPath: this.storage.taskFilePath(task.id).replace(/\\/g, '/'),
+            contextPath: ctxExists ? this.storage.contextFilePath.replace(/\\/g, '/') : undefined,
+            dependencyPaths: dependencyTaskIds.map((id) => this.storage.taskFilePath(id).replace(/\\/g, '/')),
+          };
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `Worktree creation failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}. Falling back to queue-write.`,
+          );
+        }
+      }
+    }
+    return {
+      cwd: undefined,
+      writeMode: 'queue-write',
+      taskPath: this.taskRelPath(task.id),
+      contextPath: await this.contextRelPath(),
+      dependencyPaths: dependencyTaskIds.map((id) => this.taskRelPath(id)),
+    };
   }
 
   /**
@@ -224,7 +374,6 @@ export class KanbanPanel {
     const allTasks = await this.storage.listTasks();
     const taskById = new Map(allTasks.map((t) => [t.id, t]));
     const inPhase = allTasks.filter((t) => t.phase === phaseId);
-    const contextRel = await this.contextRelPath();
 
     const isDependencyMet = (t: Task) =>
       (t.blockedBy || []).every((depId) => taskById.get(depId)?.status === 'done');
@@ -235,11 +384,9 @@ export class KanbanPanel {
       if (this.hasActiveAgentForTask(task.id)) continue;
       if (!isDependencyMet(task)) continue;
 
-      const rel = this.taskRelPath(task.id);
+      const dependencyIds = (task.blockedBy || []).filter((id) => taskById.has(id));
+      const resolved = await this.resolveLaunch(task, dependencyIds);
       const modelId = task.model || 'claude-sonnet-4-6';
-      const dependencyRelPaths = (task.blockedBy || [])
-        .filter((id) => taskById.has(id))
-        .map((id) => this.taskRelPath(id));
 
       const canResume =
         (task.status === 'in-progress' || task.status === 'blocked') && !!task.sessionId;
@@ -251,23 +398,27 @@ export class KanbanPanel {
       if (canResume) {
         launchTaskAgent(this.launchDeps, {
           taskId: task.id,
-          taskRelPath: rel,
+          taskRelPath: resolved.taskPath,
           taskContent: '',
           modelId,
           taskTitle: task.title,
           sessionId: task.sessionId,
-          contextRelPath: contextRel,
+          contextRelPath: resolved.contextPath,
+          cwd: resolved.cwd,
+          writeMode: resolved.writeMode,
         });
       } else {
         const agent = launchTaskAgent(this.launchDeps, {
           taskId: task.id,
-          taskRelPath: rel,
+          taskRelPath: resolved.taskPath,
           taskContent: '',
           modelId,
           taskTitle: task.title,
-          contextRelPath: contextRel,
-          dependencyRelPaths: dependencyRelPaths.length > 0 ? dependencyRelPaths : undefined,
+          contextRelPath: resolved.contextPath,
+          dependencyRelPaths: resolved.dependencyPaths.length > 0 ? resolved.dependencyPaths : undefined,
           cascadeMode: true,
+          cwd: resolved.cwd,
+          writeMode: resolved.writeMode,
         });
         task.sessionId = agent.sessionId;
         await this.storage.saveTask(task);
@@ -425,21 +576,22 @@ export class KanbanPanel {
       case 'startWork': {
         const task = await this.storage.getTask(msg.taskId);
         if (!task) return;
-        const taskFilePath = this.storage.taskFilePath(task.id);
-        const rel = path.relative(this.workspaceRoot, taskFilePath).replace(/\\/g, '/');
+        const resolved = await this.resolveLaunch(task, []);
         const modelId = task.model || 'claude-sonnet-4-6';
-        const contextRelPath = await this.contextRelPath();
         task.status = 'in-progress';
         task.updated = new Date().toISOString();
         await this.storage.saveTask(task);
+        this.prTriggered.delete(task.id); // re-arm PR trigger for this task
         // No sessionId → launchTaskAgent generates a fresh UUID → isResume = false → prompt is sent
         const agent = launchTaskAgent(this.launchDeps, {
           taskId: task.id,
-          taskRelPath: rel,
+          taskRelPath: resolved.taskPath,
           taskContent: '',
           modelId,
           taskTitle: task.title,
-          contextRelPath,
+          contextRelPath: resolved.contextPath,
+          cwd: resolved.cwd,
+          writeMode: resolved.writeMode,
         });
         task.sessionId = agent.sessionId;
         await this.storage.saveTask(task);
@@ -472,23 +624,47 @@ export class KanbanPanel {
       case 'resumeTask': {
         const task = await this.storage.getTask(msg.taskId);
         if (!task || !task.sessionId) return;
-        const taskFilePath = this.storage.taskFilePath(task.id);
-        const rel = path.relative(this.workspaceRoot, taskFilePath).replace(/\\/g, '/');
+        // If there's already an active agent for this task, focus its terminal instead of
+        // spawning a new one (which would fail with "Session ID is already in use").
+        for (const agent of this.agents.values()) {
+          if (agent.taskId === task.id && agent.status !== 'done') {
+            agent.terminalRef?.show();
+            return;
+          }
+        }
+        const resolved = await this.resolveLaunch(task, []);
         const modelId = task.model || 'claude-sonnet-4-6';
-        const contextRelPath = await this.contextRelPath();
         task.status = 'in-progress';
         task.updated = new Date().toISOString();
         await this.storage.saveTask(task);
+        this.prTriggered.delete(task.id); // re-arm PR trigger for this task
         // Existing sessionId → isResume = true → no initial prompt (session history exists)
         launchTaskAgent(this.launchDeps, {
           taskId: task.id,
-          taskRelPath: rel,
+          taskRelPath: resolved.taskPath,
           taskContent: '',
           modelId,
           taskTitle: task.title,
           sessionId: task.sessionId,
-          contextRelPath,
+          contextRelPath: resolved.contextPath,
+          cwd: resolved.cwd,
+          writeMode: resolved.writeMode,
         });
+        await this.refresh();
+        return;
+      }
+
+      case 'setWriteMode': {
+        const mode: WriteMode = msg.mode === 'worktree' ? 'worktree' : 'queue-write';
+        await writeSettings(this.workspaceRoot, { writeMode: mode });
+        if (mode === 'worktree') {
+          const probe = await probeGit(this.workspaceRoot);
+          if (!probe.isGitRepo || !probe.hasRemote || !probe.hasGhCli) {
+            void vscode.window.showWarningMessage(
+              `Worktree mode selected, but prerequisites are missing: ${probe.reason ?? 'unknown'}. New tasks will fall back to queue-write until this is fixed.`,
+            );
+          }
+        }
         await this.refresh();
         return;
       }
