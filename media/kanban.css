@@ -98,6 +98,36 @@ body {
   color: #8dd4a4;
 }
 
+.auto-review-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--vscode-descriptionForeground);
+  border: 1px solid var(--vscode-panel-border);
+  padding: 2px 8px;
+  border-radius: 3px;
+  margin-right: 6px;
+  height: 22px;
+  white-space: nowrap;
+  user-select: none;
+}
+.auto-review-toggle:hover {
+  border-color: var(--vscode-focusBorder);
+  color: var(--vscode-foreground);
+}
+.auto-review-toggle input[type="checkbox"] {
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--vscode-button-background);
+}
+.auto-review-toggle:has(input:checked) {
+  border-color: rgba(120, 160, 220, 0.6);
+  color: #8fb4e4;
+}
+
 .context-existing-note {
   font-size: 11px;
   color: var(--vscode-descriptionForeground);
@@ -247,7 +277,7 @@ body {
 
 #board {
   display: grid;
-  grid-template-columns: repeat(4, minmax(220px, 1fr));
+  grid-template-columns: repeat(5, minmax(200px, 1fr));
   gap: 12px;
   flex: 1;
   min-height: 0;
@@ -297,6 +327,25 @@ body {
   line-height: 1;
 }
 .add-btn:hover { color: var(--vscode-textLink-foreground); }
+
+.column-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lightning-btn {
+  background: transparent;
+  border: none;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0 6px;
+  line-height: 1;
+}
+.lightning-btn:hover { color: #f0c270; }
+.lightning-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.lightning-btn:disabled:hover { color: var(--vscode-foreground); }
 
 .column-body {
   flex: 1;
@@ -373,6 +422,18 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tag-plan-model {
+  background: rgba(180, 140, 220, 0.18);
+  color: #c4a0e0;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-plan-ready {
+  background: rgba(120, 220, 120, 0.18);
+  color: #90d690;
 }
 .tag-blocked-by {
   background: rgba(255, 100, 100, 0.2);
@@ -686,4 +747,244 @@ button.btn-danger:hover {
   padding: 8px;
   display: block;
   text-align: center;
+}
+
+/* ── Review badge + PR row ──────────────────────────────────────────────────*/
+
+.card-review-state {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.review-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 3px;
+  letter-spacing: 0.2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.review-badge-active {
+  background: rgba(100, 150, 255, 0.18);
+  color: #8ab8ff;
+  animation: pulse 1.8s infinite;
+}
+.review-badge-merge {
+  background: rgba(120, 220, 120, 0.18);
+  color: #90d690;
+  animation: pulse 1.8s infinite;
+}
+.review-badge-changes {
+  background: rgba(240, 180, 80, 0.22);
+  color: #f0c270;
+}
+
+.pr-row .pr-link {
+  font-size: 12px;
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.pr-row .pr-link:hover { text-decoration: underline; }
+
+.pr-row .pr-empty {
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}
+
+.branch-row-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.branch-name {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 12px;
+  background: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.05));
+  padding: 2px 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.branch-checkout-btn {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  font-size: 11px;
+}
+
+/* ── See Plan modal ──────────────────────────────────────────────────────── */
+
+/* The See Plan modal needs more real estate than the default 720px. Bump the
+   containing #modal width when it hosts a #see-plan-modal child. */
+#modal:has(#see-plan-modal) {
+  width: min(1100px, 96vw);
+  max-height: 94vh;
+}
+
+#see-plan-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+}
+
+.see-plan-header {
+  align-items: flex-start;
+}
+.see-plan-path {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  font-weight: 400;
+  margin-top: 2px;
+}
+.see-plan-path code {
+  background: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.05));
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.see-plan-body {
+  flex: 1;
+  min-height: 300px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 16px 18px;
+  background: var(--vscode-editor-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.see-plan-loading,
+.see-plan-error {
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+  text-align: center;
+  padding: 24px;
+}
+.see-plan-error {
+  color: var(--vscode-errorForeground, #f88);
+  font-style: normal;
+}
+
+.see-plan-actions {
+  margin-top: 6px;
+}
+
+/* ── Rendered Markdown ───────────────────────────────────────────────────── */
+
+.md-rendered h1,
+.md-rendered h2,
+.md-rendered h3,
+.md-rendered h4,
+.md-rendered h5,
+.md-rendered h6 {
+  margin: 1.2em 0 0.5em;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--vscode-foreground);
+}
+.md-rendered h1 { font-size: 1.7em; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 0.25em; }
+.md-rendered h2 { font-size: 1.4em; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 0.2em; }
+.md-rendered h3 { font-size: 1.2em; }
+.md-rendered h4 { font-size: 1.05em; }
+.md-rendered h5,
+.md-rendered h6 { font-size: 1em; color: var(--vscode-descriptionForeground); }
+.md-rendered > :first-child { margin-top: 0; }
+
+.md-rendered p {
+  margin: 0.6em 0;
+}
+.md-rendered ul,
+.md-rendered ol {
+  margin: 0.5em 0;
+  padding-left: 1.5em;
+}
+.md-rendered li { margin: 0.2em 0; }
+
+.md-rendered code {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.9em;
+  background: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.06));
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.md-rendered pre {
+  background: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 0.8em 0;
+}
+.md-rendered pre code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: 0.88em;
+  white-space: pre;
+}
+
+.md-rendered blockquote {
+  margin: 0.7em 0;
+  padding: 4px 12px;
+  border-left: 3px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+}
+
+.md-rendered hr {
+  border: none;
+  border-top: 1px solid var(--vscode-panel-border);
+  margin: 1.2em 0;
+}
+
+.md-rendered a {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+}
+.md-rendered a:hover { text-decoration: underline; }
+
+.md-rendered strong { font-weight: 600; }
+.md-rendered em { font-style: italic; }
+
+.md-rendered table {
+  border-collapse: collapse;
+  margin: 0.9em 0;
+  width: 100%;
+  font-size: 0.95em;
+  display: block;
+  overflow-x: auto;
+}
+.md-rendered table thead {
+  background: var(--vscode-textCodeBlock-background, rgba(255, 255, 255, 0.06));
+}
+.md-rendered table th,
+.md-rendered table td {
+  border: 1px solid var(--vscode-panel-border);
+  padding: 6px 10px;
+  vertical-align: top;
+  text-align: left;
+}
+.md-rendered table th {
+  font-weight: 600;
+  color: var(--vscode-foreground);
+}
+.md-rendered table tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
 }

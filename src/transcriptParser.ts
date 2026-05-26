@@ -145,7 +145,10 @@ export function processTranscriptLine(
     agent.hadToolsInTurn = false;
     if (!agent.hookDelivered) {
       // If a rate/usage-limit was detected earlier, keep the task blocked rather than marking it done.
-      onStatus(agentId, agent.rateLimitHit ? 'waiting' : 'done');
+      // Plan-mode agents stay 'waiting' on turn end too — they're paused for the user to answer
+      // the next clarifying question, not finished (the prompt makes them interview the user).
+      const idleStatus = agent.rateLimitHit || agent.planMode ? 'waiting' : 'done';
+      onStatus(agentId, idleStatus);
     }
   } else if (isLimitError(record)) {
     // The CLI emitted a JSONL error record indicating a rate/usage limit.

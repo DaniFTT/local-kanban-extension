@@ -28,7 +28,13 @@ export function startTextIdleTimer(
     waitingTimers.delete(agentId);
     const agent = agents.get(agentId);
     if (!agent) return;
-    onStatus(agentId, 'done');
+    // Plan-mode agents that finish a turn with text-only output are almost
+    // always pausing to ask the user a clarifying question — the prompt tells
+    // them to interview the user before writing the plan. Marking them
+    // 'waiting' surfaces the agent in the Aguardando column and lets the
+    // existing 'waiting' → blocked sync push the task to blocked so the user
+    // sees the agent is paused on manual input rather than appearing as done.
+    onStatus(agentId, agent.planMode ? 'waiting' : 'done');
   }, delayMs);
   waitingTimers.set(agentId, timer);
 }

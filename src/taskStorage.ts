@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { Task, TaskStatus, TaskType, TaskPriority, Phase, STATUSES, TYPES, PRIORITIES } from './types';
+import { Task, TaskStatus, TaskType, TaskPriority, Phase, ReviewState, STATUSES, TYPES, PRIORITIES, REVIEW_STATES } from './types';
 import { withFileLock } from './fileLock';
 
 const KANBAN_DIR = '.kanban';
@@ -29,6 +29,23 @@ export class TaskStorage {
 
   taskFilePath(id: string): string {
     return path.join(this.tasksPath, `${id}.md`);
+  }
+
+  get plansPath(): string {
+    return path.join(this.kanbanPath, 'plans');
+  }
+
+  planFilePath(id: string): string {
+    return path.join(this.plansPath, `${id}.md`);
+  }
+
+  async ensurePlansDir(): Promise<void> {
+    const plansUri = vscode.Uri.file(this.plansPath);
+    try {
+      await vscode.workspace.fs.stat(plansUri);
+    } catch {
+      await vscode.workspace.fs.createDirectory(plansUri);
+    }
   }
 
   get mergeWriteScriptPath(): string {
@@ -216,7 +233,7 @@ To work on a task with an AI agent, point it at the task file path.
    * Re-reads the file inside the lock so that concurrent writers cannot overwrite
    * each other's changes — the last writer always merges on top of the latest state.
    */
-  async patchTask(id: string, patch: Partial<Pick<Task, 'status' | 'assignee' | 'model' | 'phase' | 'sessionId'>>): Promise<void> {
+  async patchTask(id: string, patch: Partial<Pick<Task, 'status' | 'assignee' | 'model' | 'planModel' | 'planFile' | 'phase' | 'sessionId' | 'prUrl' | 'branchName' | 'reviewState' | 'reviewSessionId' | 'resolutionTrack'>>): Promise<void> {
     const filePath = this.taskFilePath(id);
     await withFileLock(filePath, async () => {
       let bytes: Uint8Array;
@@ -453,6 +470,18 @@ function parseTask(content: string, fallbackId: string): Task | null {
   const priority = (PRIORITIES as string[]).includes(fm.priority)
     ? (fm.priority as TaskPriority)
     : 'medium';
+  const reviewState = (REVIEW_STATES as string[]).includes(fm.reviewState)
+    ? (fm.reviewState as ReviewState)
+    : '';
+  const body = match[2].replace(/^\r?\n/, '');
+  const resRe = /(^|\r?\n)## Resolution Track\r?\n([\s\S]*)$/;
+  const resMatch = resRe.exec(body);
+  let description = body;
+  let resolutionTrack = '';
+  if (resMatch) {
+    description = body.slice(0, resMatch.index).replace(/\r?\n+$/, '');
+    resolutionTrack = resMatch[2].replace(/^\r?\n/, '').replace(/\s+$/, '');
+  }
   return {
     id: fm.id || fallbackId,
     title: fm.title || '(untitled)',
@@ -463,10 +492,17 @@ function parseTask(content: string, fallbackId: string): Task | null {
     updated: fm.updated || new Date().toISOString(),
     assignee: fm.assignee || '',
     model: fm.model || '',
+    planModel: fm.planModel || '',
+    planFile: fm.planFile || '',
     phase: fm.phase || '',
     sessionId: fm.sessionId || '',
     blockedBy: fm.blockedBy ? fm.blockedBy.split(',').map((s) => s.trim()).filter(Boolean) : [],
-    description: match[2].replace(/^\r?\n/, ''),
+    description,
+    resolutionTrack,
+    prUrl: fm.prUrl || '',
+    branchName: fm.branchName || '',
+    reviewState,
+    reviewSessionId: fm.reviewSessionId || '',
   };
 }
 
@@ -479,14 +515,20 @@ status: ${task.status}
 priority: ${task.priority}
 phase: ${task.phase}
 model: ${task.model}
+planModel: ${task.planModel || ''}
+planFile: ${quote(task.planFile || '')}
 sessionId: ${task.sessionId}
 created: ${task.created}
 updated: ${task.updated}
 assignee: ${quote(task.assignee)}
 blockedBy: ${quote(task.blockedBy.join(','))}
+prUrl: ${quote(task.prUrl || '')}
+branchName: ${quote(task.branchName || '')}
+reviewState: ${task.reviewState || ''}
+reviewSessionId: ${task.reviewSessionId || ''}
 ---
 
-${task.description}`;
+${task.description}${task.resolutionTrack && task.resolutionTrack.trim() ? `\n\n## Resolution Track\n\n${task.resolutionTrack.trim()}\n` : ''}`;
 }
 
 function quote(s: string): string {

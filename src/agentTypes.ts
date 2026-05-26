@@ -21,6 +21,10 @@ export interface AgentState {
   hadToolsInTurn: boolean;
   /** Set when a rate/usage-limit error is detected — prevents a subsequent turn_duration from marking the task done. */
   rateLimitHit?: boolean;
+  /** True when this agent is a review-mode agent — its 'waiting' status means "asking for merge approval", not "task is blocked". */
+  reviewMode?: boolean;
+  /** True when this agent is a plan-mode agent — when it finishes, the task should go to 'blocked' awaiting implementation, not 'done'. */
+  planMode?: boolean;
   lastDataAt: number;
   name: string;
   cwd: string;
@@ -39,4 +43,6 @@ export interface KanbanAgent {
   startedAt: number;
   lastDataAt: number;
   hasTerminal: boolean;
+  reviewMode?: boolean;
+  planMode?: boolean;
 }

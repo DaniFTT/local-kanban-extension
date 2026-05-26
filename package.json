@@ -2,7 +2,7 @@
   "name": "local-kanban",
   "displayName": "Local Kanban",
   "description": "Local kanban board stored as markdown files. Built for collaboration with AI coding agents — point your agent at a task file, no MCP, no remote board.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "local",
   "engines": {
     "vscode": "^1.85.0"

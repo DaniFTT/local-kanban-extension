@@ -5,10 +5,12 @@ export type WriteMode = 'queue-write' | 'worktree';
 
 export interface KanbanSettings {
   writeMode: WriteMode;
+  autoStartReview: boolean;
 }
 
 const DEFAULTS: KanbanSettings = {
   writeMode: 'queue-write',
+  autoStartReview: false,
 };
 
 function settingsPath(workspaceRoot: string): string {
@@ -21,6 +23,7 @@ export async function readSettings(workspaceRoot: string): Promise<KanbanSetting
     const parsed = JSON.parse(raw) as Partial<KanbanSettings>;
     return {
       writeMode: parsed.writeMode === 'worktree' ? 'worktree' : 'queue-write',
+      autoStartReview: parsed.autoStartReview === true,
     };
   } catch {
     return { ...DEFAULTS };
